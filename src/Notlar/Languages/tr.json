@@ -219,6 +219,7 @@
   "SyncLogAddresses": "bilgisayarın adresleri: {0}",
   "SyncLogCertRenewed": "sunucu belgesi yenilendi (telefonda bir şey yapmak gerekmez)",
   "SyncLogOldCopy": "eski telefon kopyası — telefonda uygulamayı bir kez tamamen kapatıp açın",
+  "SyncLogPhoneSays": "telefon: {0}",
   "SyncCopyLog": "Günlüğü kopyala",
   "SetupNameOnly": "Bilgisayar adresiyle cevap veriyor ama bu telefon onu adıyla bulamıyor. Bir dakika bekleyip yeniden sınayın; devam ederse telefonun Wi-Fi bağlantısını kapatıp açın.",
   "SetupTryAgain": "Yeniden sına",

@@ -219,6 +219,7 @@
   "SyncLogAddresses": "PC のアドレス: {0}",
   "SyncLogCertRenewed": "サーバー証明書を更新しました（iPhone 側の操作は不要）",
   "SyncLogOldCopy": "iPhone 側が古いコピーです — アプリを一度完全に閉じて開き直してください",
+  "SyncLogPhoneSays": "iPhone: {0}",
   "SyncCopyLog": "ログをコピー",
   "SetupNameOnly": "PC はアドレスでは応答しますが、この iPhone は今は名前で見つけられません。1 分待って再テストし、続くなら Wi‑Fi をオフ／オンしてください。",
   "SetupTryAgain": "再テスト",

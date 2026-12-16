@@ -219,6 +219,7 @@
   "SyncLogAddresses": "PC-Adressen: {0}",
   "SyncLogCertRenewed": "Serverzertifikat erneuert (am Telefon nichts zu tun)",
   "SyncLogOldCopy": "alte Kopie auf dem Telefon — die App einmal ganz schließen und neu öffnen",
+  "SyncLogPhoneSays": "Telefon: {0}",
   "SyncCopyLog": "Protokoll kopieren",
   "SetupNameOnly": "Der PC antwortet über die Adresse, aber dieses Telefon findet ihn gerade nicht über den Namen. Eine Minute warten und erneut testen; hilft das nicht, WLAN am Telefon aus- und einschalten.",
   "SetupTryAgain": "Erneut testen",

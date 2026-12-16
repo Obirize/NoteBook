@@ -14,6 +14,8 @@ public sealed partial class SyncSession
     // way (SyncService.Incoming) rather than missing.
     private readonly HashSet<string> awaited = [];
     private const int FileChunk = 256 * 1024;
+    // The largest file a phone may send: 4 GB of content (the phone's own limit) plus what encryption adds to it.
+    private const long MaxFile = 4L * 1024 * 1024 * 1024, MaxSealed = 24 + MaxFile + MaxFile / AttachmentStore.ChunkSize * 16;
 
     // The files of these notes that the PC lacks. A photo the phone has just added is asked for along with the note
     // that carries it, instead of after the phone's next full manifest.
@@ -45,7 +47,7 @@ public sealed partial class SyncSession
     {
         DropReceiving();
         string id = message["id"]!.GetValue<string>(); long size = message["size"]!.GetValue<long>();
-        if (id.Length != 32 || !id.All(char.IsAsciiHexDigitLower) || size < 24 || size > 257L * 1024 * 1024 || await host.AttachmentAsync(id) == null) { Settle(id); return; }
+        if (id.Length != 32 || !id.All(char.IsAsciiHexDigitLower) || size < 24 || size > MaxSealed || await host.AttachmentAsync(id) == null) { Settle(id); return; }
         Directory.CreateDirectory(host.Attachments.Directory);
         receiving = (id, size, new FileStream(Path.Combine(host.Attachments.Directory, id + "." + Guid.NewGuid().ToString("N") + ".bin.part"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1 << 16));
         receivedPercent = 0;
@@ -70,6 +72,7 @@ public sealed partial class SyncSession
     private async Task FinishFile()
     {
         if (receiving == null) return;
+        bool kept = false;
         var (id, size, stream) = receiving.Value; receiving = null;
         string part = stream.Name, final = Path.Combine(host.Attachments.Directory, id + ".bin");
         try
@@ -80,10 +83,12 @@ public sealed partial class SyncSession
             stream.Position = 0;
             AttachmentStore.Decrypt(stream, Stream.Null, attachment.Key, id);
             stream.Dispose();
-            File.Move(part, final, true);
+            File.Move(part, final, true); kept = true;
         }
         catch (Exception ex) when (ex is CryptographicException or IOException) { }
         finally { stream.Dispose(); TryDelete(part); Settle(id); }
+        // The phone hears that the file is safe here: one too large for it to open gives its space back there.
+        if (kept) await Send(new JsonObject { ["t"] = "file-ok", ["id"] = id }, closed.Token);
     }
     private static void TryDelete(string path) { try { if (File.Exists(path)) File.Delete(path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } }
 }

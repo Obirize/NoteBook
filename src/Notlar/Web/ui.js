@@ -88,6 +88,13 @@ export function thumbUrl(id, base64) {
   return thumbUrls.get(id);
 }
 
+// The screen stays on while a large file is being encrypted or sent: iOS stops the app the moment the phone locks.
+// Counted, so two jobs can ask at once; asked again when the app comes back, since leaving it gives the lock up.
+let wakers = 0, wake = null;
+async function hold() { try { if (wakers > 0 && !wake && !document.hidden) { wake = await navigator.wakeLock?.request('screen') ?? null; wake?.addEventListener('release', () => { wake = null; }); } else if (wakers <= 0 && wake) { const w = wake; wake = null; await w.release(); } } catch { } }
+export function awake(on) { wakers += on ? 1 : -1; hold(); }
+document.addEventListener('visibilitychange', hold);
+
 // Opened in Safari rather than from the Home Screen: explain the two taps that make it an app.
 export let installSkipped = false; try { installSkipped = sessionStorage.getItem('skipInstall') === '1'; } catch { }
 export function skipInstall() { installSkipped = true; try { sessionStorage.setItem('skipInstall', '1'); } catch { } }
@@ -95,6 +102,7 @@ export const needsInstall = () => !navigator.standalone && !installSkipped && /i
 
 export const fmt = {
   time: new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }),
+  percent: new Intl.NumberFormat(locale, { style: 'percent' }),
   day: new Intl.DateTimeFormat(locale, { weekday: 'long' }),
   date: new Intl.DateTimeFormat(locale, { dateStyle: 'short' }),
   full: new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }),

@@ -3,14 +3,12 @@
 // (share, move, delete; a long swipe fires the last one).
 import { T, locale } from './lang.js';
 import * as Checklist from './checklist.js';
-import { decryptFile } from './crypto.js';
 import { S, $, inFolder, inTrash, inArchive, folderTitle } from './state.js';
 import { run, sheet, show, calm, dateLabel, onStatus, thumbUrl, ICON } from './ui.js';
-import { storedFile } from './store.js';
+import { photoThumb } from './thumbs.js';
 import { openNote, newNote, deleteNote, restoreNote, archiveNote, purgeNote, bulk, shareText } from './editor.js';
 import { syncNow } from './sync.js';
 
-const thumbUrls = new Map();
 let status = null, shown = 0;   // what the link is doing, and how many notes the list is showing
 
 function renderFolders() {
@@ -80,7 +78,7 @@ function row(n) {
   sub.append(when, document.createTextNode(line || (n.Attachments.length ? T('attachmentsCount', n.Attachments.length) : T('noText'))));
   text.append(title, sub); inner.append(text);
   const image = n.Attachments.find(a => a.MediaType.startsWith('image/')), clip = n.Attachments.find(a => a.Thumb);
-  if (image) { const img = document.createElement('img'); img.className = 'row-thumb'; img.alt = ''; inner.append(img); thumbnail(image).then(url => { if (url) img.src = url; else img.remove(); }); }
+  if (image) { const img = document.createElement('img'); img.className = 'row-thumb'; img.alt = ''; inner.append(img); photoThumb(image).then(url => { if (url) img.src = url; else img.remove(); }); }
   else if (clip && thumbUrl(clip.Id, clip.Thumb)) { const img = document.createElement('img'); img.className = 'row-thumb'; img.alt = ''; img.src = thumbUrl(clip.Id, clip.Thumb); inner.append(img); }
   el.append(inner);
   if (!S.selecting) swipe(el, inner, actionsFor(n, el));
@@ -135,11 +133,6 @@ function swipe(el, inner, actions) {
     if (dx < -el.clientWidth * 0.55) { inner.style.transform = 'translateX(-100%)'; setTimeout(last.run, 150); return; }
     open = dx < -width / 2; inner.style.transform = open ? `translateX(-${width}px)` : ''; if (!open) setTimeout(() => el.classList.remove('swiping'), 220); setTimeout(() => delete el.dataset.swiped, 50);
   });
-}
-async function thumbnail(a) {
-  if (thumbUrls.has(a.Id)) return thumbUrls.get(a.Id);
-  const encrypted = await storedFile(a.Id); if (!encrypted) return null;
-  try { const url = URL.createObjectURL(await decryptFile(encrypted, a)); thumbUrls.set(a.Id, url); return url; } catch { return null; }
 }
 
 // ---------- wiring ----------

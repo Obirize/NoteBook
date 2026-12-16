@@ -1,24 +1,32 @@
 // The link to the PC: a WebSocket to the notebook's server (see SyncService.cs / SyncSession.cs for the protocol).
 // Notes travel sealed with the shared key; attachments as their encrypted files. Everything is saved locally first,
 // so the app works offline and catches up when the PC is back.
-import { random, b64, un64, derive, mac, verifyMac, seal, open, decryptFile } from './crypto.js';
+import { random, b64, un64, derive, mac, verifyMac, seal, open, decryptFile, sealedSize } from './crypto.js';
 import { T } from './lang.js';
-import { S, $, MAX_FILE } from './state.js';
-import { run, toast, show, setStatus, fmt } from './ui.js';
-import { request, get, put, same, persist, savePurges, forget, together, storedIds, storedFile, piecesOf, pieceKey, dropPieces } from './store.js';
+import { S, $, MAX_FILE, HERE_LIMIT } from './state.js';
+import { run, toast, show, setStatus, fmt, awake } from './ui.js';
+import { request, get, put, same, persist, savePurges, forget, together, storedIds, storedFile, piecesOf, dropPieces, pieceWriter, dropFile, room } from './store.js';
 import { renderList, render } from './list.js';
 import { openNote, closeEditor } from './editor.js';
 import { renderAttachments, markSending, sendingStopped } from './attachments.js';
 import { createLink } from './link.js';
 
-const SEND_DELAY = 400, STALL_WAIT = 30000, PIECE = 4194304;
+const SEND_DELAY = 400, STALL_WAIT = 30000;
 let receiving = null, uploading = false, serverNonce, clientNonce, lastSynced = null, link = null;
 let fileQueue = Promise.resolve(), uploads = Promise.resolve();
 const inFiles = fn => { fileQueue = fileQueue.then(fn).catch(e => { receiving = null; console.error(e); toast(e.message || T('failed')); }); };
 const sendTimers = new Map(), asked = new Set();   // files requested on this connection and not here yet
+const refused = new Set();                          // files this phone had no room for: not asked for again this run
 
 export const isReady = () => !!link?.isReady();
 export const send = m => { link?.send(JSON.stringify(m)); };
+// What goes wrong on the phone can only be read on the PC: a few short lines travel to its sync log (never a file's
+// name or a note's text). They wait on the phone until the PC is there.
+export function report(text) {
+  try { const lines = JSON.parse(localStorage.getItem('reports') || '[]'); lines.push(new Date().toTimeString().slice(0, 8) + ' ' + String(text).slice(0, 200)); localStorage.setItem('reports', JSON.stringify(lines.slice(-20))); } catch { }
+  sendReports();
+}
+function sendReports() { try { const lines = JSON.parse(localStorage.getItem('reports') || '[]'); if (!isReady() || !lines.length) return; send({ t: 'log', lines }); localStorage.removeItem('reports'); } catch { } }
 const offlineText = () => lastSynced ? T('offlineLast', fmt.time.format(lastSynced)) : T('offlineLocal');
 // The socket's life (timeouts, probes, retries, which host to try) lives in link.js; this file speaks the protocol.
 async function ensureLink() {
@@ -67,7 +75,9 @@ export async function manifest() { const files = await request('files', 'readonl
 // Each missing file is asked for once per connection: a note typed while a download runs brings another 'flush',
 // and asking again would make the PC send the same files a second time.
 async function wantFiles() {
-  const have = await storedIds(), missing = new Set(S.notes.flatMap(n => n.Attachments).map(a => a.Id).filter(aid => !have.has(aid) && !asked.has(aid)));
+  // Only what this phone can open and has room for; the rest stays on the PC.
+  const have = await storedIds(), missing = new Set(); let free = await room() - 33554432;
+  for (const a of S.notes.flatMap(n => n.Attachments)) if (!have.has(a.Id) && !asked.has(a.Id) && !refused.has(a.Id) && !missing.has(a.Id) && a.Size <= HERE_LIMIT && a.Size <= free) { missing.add(a.Id); free -= a.Size; }
   for (const aid of missing) asked.add(aid);
   if (missing.size) send({ t: 'want-files', ids: [...missing] });
 }
@@ -90,17 +100,18 @@ async function receiveNote(m) {
   if (S.current?.Id === n.Id) { S.current = n; if (!$('editor').hidden && document.activeElement !== $('title') && document.activeElement !== $('body')) await openNote(n); }
   render();
 }
-function upload(ids) { markSending(ids, true); uploads = uploads.then(() => transfer(ids)).catch(e => console.error(e)); }
+function upload(ids) { markSending(ids, true); uploads = uploads.then(() => transfer(ids)).catch(e => { console.error(e); report('upload stopped: ' + (e?.message || e)); }); }
 async function transfer(ids) {
-  uploading = true;
+  uploading = true; awake(true);
   try {
     for (const aid of ids) {
       const b = await storedFile(aid);
       // A file this phone does not have either: saying so lets the PC stop showing it as on its way.
       if (!b) { send({ t: 'file-missing', id: aid }); markSending([aid], false); continue; }
       send({ t: 'file', id: aid, size: b.size });
-      let lastDrain = Date.now(), lastBuffered = Infinity;
+      let lastDrain = Date.now(), lastBuffered = Infinity, shown = -1;
       for (let at = 0; at < b.size; at += 262144) {
+        const percent = Math.floor(at * 100 / b.size); if (percent !== shown && b.size > 20971520) markSending([aid], true, shown = percent);
         // A buffer that stops draining for 30 s means nobody is reading any more.
         while (isReady() && link.buffered() > 1048576) {
           if (link.buffered() < lastBuffered) lastDrain = Date.now();
@@ -112,7 +123,7 @@ async function transfer(ids) {
       }
       send({ t: 'file-end', id: aid }); markSending([aid], false);
     }
-  } finally { uploading = false; markSending(ids, false); }
+  } finally { uploading = false; awake(false); markSending(ids, false); }
 }
 // A file from the PC, frame by frame: every 4 MB is written to storage as it comes, and at the end each piece is
 // decrypted once to prove the file whole, without keeping the result. Only then does the phone count it as its own.
@@ -120,34 +131,43 @@ async function receive(m, data) {
   if (!m) {
     const r = receiving; if (!r) throw Error(T('unexpectedFile'));
     r.have += data.byteLength; if (r.have > r.size) throw Error(T('sizeExceeded'));
-    r.parts.push(data); r.held += data.byteLength;
-    if (r.held >= PIECE) await savePiece(r);
+    if (r.skip) return;
+    // A phone that runs out of room lets the rest of this file go by; dropping the link would only bring it again.
+    try { await r.writer.write(data); } catch (e) { r.skip = true; refused.add(r.id); await dropPieces(r.id).catch(() => { }); toast(T('noRoom')); report('no room for a file from the PC: ' + (e?.name || e)); }
     return;
   }
   if (m.t === 'file') {
-    if (m.size < 24 || m.size > MAX_FILE + 65536 || !/^[a-f0-9]{32}$/.test(m.id)) throw Error(T('invalidFile'));
-    receiving = { id: m.id, size: m.size, have: 0, parts: [], held: 0, count: 0 };
+    if (m.size < 24 || m.size > sealedSize(MAX_FILE) || !/^[a-f0-9]{32}$/.test(m.id)) throw Error(T('invalidFile'));
+    // A file this phone never asked for because it could not open it is let go by as well.
+    receiving = { id: m.id, size: m.size, have: 0, writer: pieceWriter(m.id), skip: m.size > sealedSize(HERE_LIMIT) };
     await dropPieces(m.id);
     return;
   }
   const r = receiving; receiving = null;
   if (!r || r.id !== m.id || r.have !== r.size) throw Error(T('incompleteFile'));
-  if (r.held) await savePiece(r);
+  if (r.skip) return;
+  const count = await r.writer.end();
   const a = S.notes.flatMap(n => n.Attachments).find(a => a.Id === r.id);
   try { if (!a) throw Error(T('invalidFile')); await decryptFile(await piecesOf(r.id), a, false); }
   catch (error) { await dropPieces(r.id); if (a) throw error; return; }
-  await put('files', a.Id, { parts: r.count }); asked.delete(a.Id);
+  await put('files', a.Id, { parts: count }); asked.delete(a.Id);
   run(async () => { if (S.current?.Attachments.some(x => x.Id === a.Id)) await renderAttachments(S.current); else render(); });
 }
-async function savePiece(r) { const piece = new Blob(r.parts); r.parts = []; r.held = 0; await put('parts', pieceKey(r.id, r.count++), piece); }
+// A file too large to open here has no business staying once the PC has it: its space goes back to the phone.
+async function release(ids) {
+  const have = await storedIds(), gone = S.notes.flatMap(n => n.Attachments).filter(a => a.Size > HERE_LIMIT && have.has(a.Id) && ids.includes(a.Id));
+  for (const a of gone) await dropFile(a.Id);
+  if (gone.length && S.current?.Attachments.some(a => gone.includes(a))) await renderAttachments(S.current);
+}
 async function handle(ws, m) {
   switch (m.t) {
     case 'pong': break;
     case 'challenge': serverNonce = un64(m.nonce); clientNonce = random(32); ws.send(JSON.stringify({ t: 'auth', nonce: b64(clientNonce), mac: b64(new Uint8Array(await mac(S.keys, 'client', serverNonce, clientNonce))) })); break;
     case 'welcome':
       if (!await verifyMac(S.keys, un64(m.mac), 'server', clientNonce, serverNonce)) { link.drop('bad-mac'); link.retry(); throw Error(T('pcNotVerified')); }
-      link.welcomed(ws, m); send(await manifest()); break;
+      link.welcomed(ws, m); send(await manifest()); sendReports(); break;
     case 'manifest': {
+      if (Array.isArray(m.files)) await release(m.files);
       for (const n of S.notes) {
         const peer = m.notes.find(x => x.id === n.Id);
         if (!m.purged.some(p => p.id === n.Id && p.rev >= n.Revision) && (!peer || n.Revision > peer.rev || (n.Revision === peer.rev && (Date.parse(n.Updated) !== peer.updated || S.pending.has(n.Id)))))
@@ -165,6 +185,7 @@ async function handle(ws, m) {
     }
     case 'flush': case 'done': await wantFiles(); lastSynced = new Date(); setStatus(T('updated')); break;
     case 'file': case 'file-end': await receive(m); break;
+    case 'file-ok': await release([m.id]); break;
     case 'rejected': link.drop('rejected'); link.retry(); throw Error(T('rejected'));
   }
 }

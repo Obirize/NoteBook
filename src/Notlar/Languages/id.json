@@ -219,6 +219,7 @@
   "SyncLogAddresses": "alamat PC: {0}",
   "SyncLogCertRenewed": "sertifikat server diperbarui (tidak ada yang perlu dilakukan di ponsel)",
   "SyncLogOldCopy": "salinan lama di ponsel — tutup aplikasi sepenuhnya sekali lalu buka lagi",
+  "SyncLogPhoneSays": "ponsel: {0}",
   "SyncCopyLog": "Salin log",
   "SetupNameOnly": "PC menjawab lewat alamat tetapi ponsel ini belum bisa menemukannya lewat nama. Tunggu semenit lalu uji lagi; jika berlanjut, matikan dan nyalakan Wi‑Fi ponsel.",
   "SetupTryAgain": "Uji lagi",

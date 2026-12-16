@@ -176,6 +176,11 @@ public sealed partial class SyncSession : IDisposable
             case "file-end":
                 await FinishFile();
                 break;
+            case "log":
+                // What the phone could not do (a photo that would not add, a restart): its own words, for the sync log.
+                foreach (var line in (message["lines"] as JsonArray ?? []).Take(20))
+                    if (line?.GetValue<string>() is { Length: > 0 } said) service.LogEvent(remote, L10n.T("SyncLogPhoneSays", new string(said.Where(c => !char.IsControl(c)).Take(220).ToArray())));
+                break;
         }
     }
     private async Task Flush(CancellationToken token)

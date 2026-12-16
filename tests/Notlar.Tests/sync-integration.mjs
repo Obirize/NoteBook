@@ -43,6 +43,10 @@ assert.deepEqual(requested.sort(),[encrypted.meta.Id,clip.meta.Id,ghost.Id].sort
 c.send({t:'file-missing',id:ghost.Id});
 c.send({t:'file',id:encrypted.meta.Id,size:encrypted.blob.size});c.ws.send(await encrypted.blob.arrayBuffer());c.send({t:'file-end',id:encrypted.meta.Id});
 c.send({t:'file',id:clip.meta.Id,size:clip.blob.size});for(let at=0;at<clip.blob.size;at+=262144)c.ws.send(await clip.blob.slice(at,at+262144).arrayBuffer());c.send({t:'file-end',id:clip.meta.Id});
+// The PC says so once a file is safely with it (a phone lets go of a file too large for it to open only then), and
+// takes the phone's own account of a mishap into its sync log, cut to size and without control characters.
+const oks=[];while(oks.length<2){const m=await c.next();if(m.t==='file-ok')oks.push(m.id);}assert.deepEqual(oks,[encrypted.meta.Id,clip.meta.Id]);
+c.send({t:'log',lines:['integration says\nhello '+'x'.repeat(400)]});
 // Another device changes the note on the PC; this phone then uploads an offline edit of the old base with a higher revision.
 const other=await client(keys);assert.equal(other.welcome.t,'welcome');
 const changed={...desktop,Revision:2,Text:'PC-side edit'};

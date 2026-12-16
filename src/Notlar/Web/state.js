@@ -3,7 +3,9 @@
 import { T } from './lang.js';
 
 export const $ = x => document.getElementById(x);
-export const MAX_FILE = 256 * 1024 * 1024;
+// The largest file a note takes, and the largest one this phone keeps and opens. Opening means decrypting the whole
+// file into memory, so anything bigger only passes through the phone on its way to the PC.
+export const MAX_FILE = 4 * 1024 * 1024 * 1024, HERE_LIMIT = 300 * 1024 * 1024;
 
 export const S = {
   db: null, keys: null, device: null,

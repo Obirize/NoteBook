@@ -219,6 +219,7 @@
   "SyncLogAddresses": "PC addresses: {0}",
   "SyncLogCertRenewed": "server certificate renewed (nothing to do on the phone)",
   "SyncLogOldCopy": "old phone copy — close the app on the phone completely once and reopen it",
+  "SyncLogPhoneSays": "phone: {0}",
   "SyncCopyLog": "Copy log",
   "SetupNameOnly": "The PC answers by address but this phone cannot find it by name right now. Wait a minute and test again; if it persists, turn the phone's Wi-Fi off and on.",
   "SetupTryAgain": "Test again",

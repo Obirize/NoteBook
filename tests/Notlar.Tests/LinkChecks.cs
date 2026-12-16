@@ -66,6 +66,10 @@ static class LinkChecks
             await phone.Send(new JsonObject { ["t"] = "ping", ["id"] = 7 });
             var pong = await phone.Next();
             check(pong?["t"]?.GetValue<string>() == "pong" && pong["id"]?.GetValue<int>() == 7, "A ping is answered with a pong carrying its id");
+            // What the phone could not do is told in its own words, and lands in the log on one line, cut to size.
+            await phone.Send(new JsonObject { ["t"] = "log", ["lines"] = new JsonArray("not added:\nno room " + new string('x', 400)) });
+            await Until(() => service.Log.Any(l => l.Contains("not added:no room")), 2000);
+            check(service.Log.Any(l => l.Contains(L10n.T("SyncLogPhoneSays", "not added:no room")) && l.Length < 300), "The phone's report of a mishap lands in the sync log, on one line and cut to size");
             // Silence: a heartbeat phone is dropped after the idle limit and the log says so.
             await Until(() => service.Connected.Count == 0, 6000);
             var end = await phone.Next(500);

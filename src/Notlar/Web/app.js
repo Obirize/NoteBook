@@ -5,8 +5,9 @@ import { applyLang } from './lang.js';
 import { S, $ } from './state.js';
 import { run, show, needsInstall, skipInstall } from './ui.js';
 import { openDatabase } from './store.js';
-import { connect, pair, pairWithCode } from './sync.js';
+import { connect, pair, pairWithCode, report } from './sync.js';
 import { renderList } from './list.js';
+import './adding.js';
 
 function start() { show('list'); renderList(); connect(); navigator.storage?.persist?.().catch(() => {}); }
 
@@ -17,6 +18,10 @@ $('skipInstall').addEventListener('click', () => { skipInstall(); if (S.keys) st
 // iOS shows a button's pressed look only on pages that listen for touches.
 document.addEventListener('touchstart', () => {}, { passive: true });
 for (const page of document.querySelectorAll('.page')) page.addEventListener('scroll', () => page.previousElementSibling.classList.toggle('scrolled', page.scrollTop > 4), { passive: true });
+
+// An error nobody caught is at least told to the PC's log.
+window.addEventListener('unhandledrejection', e => report('error: ' + (e.reason?.message || e.reason)));
+window.addEventListener('error', e => { if (e.message) report('error: ' + e.message); });
 
 applyLang();
 run(async () => {

@@ -219,6 +219,7 @@
   "SyncLogAddresses": "endereços do PC: {0}",
   "SyncLogCertRenewed": "certificado do servidor renovado (nada a fazer no celular)",
   "SyncLogOldCopy": "cópia antiga no celular — feche o app completamente uma vez e reabra",
+  "SyncLogPhoneSays": "celular: {0}",
   "SyncCopyLog": "Copiar registro",
   "SetupNameOnly": "O PC responde pelo endereço, mas este celular não o encontra pelo nome agora. Espere um minuto e teste de novo; se persistir, desligue e ligue o Wi‑Fi do celular.",
   "SetupTryAgain": "Testar de novo",
