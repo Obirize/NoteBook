@@ -94,6 +94,10 @@ static class SyncChecks
         using var clipOut=new MemoryStream();host.Attachments.Decrypt(clipMeta,clipOut);var clipBytes=clipOut.ToArray();
         bool exact=clipBytes.Length==2621440+123;for(int i=0;exact&&i<clipBytes.Length;i++)exact=clipBytes[i]==(byte)((i*7+3)&255);
         check(exact,"A multi-chunk video from the phone arrives on the desktop byte for byte (no re-encoding anywhere)");
+        var resumedMeta=host.Book.Notes.First(n=>n.Title=="Resume").Attachments[0];
+        using var resumedOut=new MemoryStream();host.Attachments.Decrypt(resumedMeta,resumedOut);var resumedBytes=resumedOut.ToArray();
+        bool whole=resumedBytes.Length==700000;for(int i=0;whole&&i<resumedBytes.Length;i++)whole=resumedBytes[i]==(byte)((i*7+3)&255);
+        check(whole && !Directory.GetFiles(host.Attachments.Directory,"*.part").Any(),"A file whose link dropped halfway carries on from where it stopped and arrives whole, leaving nothing half-written behind");
         var ghost=phone.Attachments.First(a=>a.Name=="ghost.png");
         while((service.Incoming(clipMeta.Id)!=null||service.Incoming(ghost.Id)!=null)&&DateTime.UtcNow<deadline)Thread.Sleep(50);
         lock(coming)check(coming.Any(e=>e.Id==clipMeta.Id&&e.Percent is >0 and <100) && coming.Any(e=>e.Id==ghost.Id&&e.Percent==0) && service.Incoming(clipMeta.Id)==null && service.Incoming(ghost.Id)==null && !host.Attachments.Exists(ghost),

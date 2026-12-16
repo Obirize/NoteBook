@@ -6,6 +6,8 @@ using System.Text.Json.Nodes;
 namespace Notlar.Sync;
 
 // Attachment files between the PC and one phone. They travel as they are stored (encrypted), 256 KB per binary frame.
+// A file from the phone is written to "<id>.bin.part" as it comes. If the link drops, what arrived stays, and the next
+// request tells the phone how much is already here, so a video of several gigabytes carries on instead of starting over.
 public sealed partial class SyncSession
 {
     private (string Id, long Size, FileStream Stream)? receiving;
@@ -26,11 +28,15 @@ public sealed partial class SyncSession
         var wanted = ids.Where(awaited.Add).ToList();
         if (wanted.Count == 0) return;
         foreach (var id in wanted) service.Expect(id, 0);
-        await Send(new JsonObject { ["t"] = "want-files", ["ids"] = new JsonArray(wanted.Select(w => (JsonNode)w).ToArray()) }, token);
+        var have = new JsonObject();
+        foreach (var id in wanted) if (PartLength(id) is long length and > 0) have[id] = length;
+        await Send(new JsonObject { ["t"] = "want-files", ["ids"] = new JsonArray(wanted.Select(w => (JsonNode)w).ToArray()), ["have"] = have }, token);
     }
     // The file is no longer coming from this phone: it arrived, it was refused, or the phone has no copy either.
     private void Settle(string id) { if (awaited.Remove(id)) service.Settle(id); }
-    private void SettleAll() { DropReceiving(); foreach (var id in awaited.ToList()) Settle(id); }
+    private void SettleAll() { DropReceiving(keep: true); foreach (var id in awaited.ToList()) Settle(id); }
+    private string PartPath(string id) => Path.Combine(host.Attachments.Directory, id + ".bin.part");
+    private long? PartLength(string id) { try { var info = new FileInfo(PartPath(id)); return info.Exists ? info.Length : null; } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; } }
 
     private async Task SendFile(string id, CancellationToken token)
     {
@@ -45,18 +51,25 @@ public sealed partial class SyncSession
     }
     private async Task StartFile(JsonObject message)
     {
-        DropReceiving();
-        string id = message["id"]!.GetValue<string>(); long size = message["size"]!.GetValue<long>();
+        DropReceiving(keep: true);
+        string id = message["id"]!.GetValue<string>(); long size = message["size"]!.GetValue<long>(), from = message["from"]?.GetValue<long>() ?? 0;
         if (id.Length != 32 || !id.All(char.IsAsciiHexDigitLower) || size < 24 || size > MaxSealed || await host.AttachmentAsync(id) == null) { Settle(id); return; }
         Directory.CreateDirectory(host.Attachments.Directory);
-        receiving = (id, size, new FileStream(Path.Combine(host.Attachments.Directory, id + "." + Guid.NewGuid().ToString("N") + ".bin.part"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1 << 16));
-        receivedPercent = 0;
+        // The phone carries on only from exactly where this file stops; anything else starts it afresh.
+        bool resume = from > 0 && from < size && PartLength(id) == from;
+        if (from > 0 && !resume) { Settle(id); return; }
+        FileStream stream;
+        try { stream = new FileStream(PartPath(id), resume ? FileMode.Open : FileMode.Create, FileAccess.ReadWrite, FileShare.None, 1 << 16); }
+        catch (IOException) { Settle(id); return; }
+        stream.Seek(0, SeekOrigin.End);
+        receiving = (id, size, stream);
+        receivedPercent = (int)(stream.Length * 100 / size);
     }
-    private void DropReceiving()
+    private void DropReceiving(bool keep = false)
     {
         if (receiving == null) return;
         var (id, _, stream) = receiving.Value; receiving = null;
-        stream.Dispose(); TryDelete(stream.Name); Settle(id);
+        stream.Dispose(); if (!keep) TryDelete(stream.Name); Settle(id);
     }
     private async Task ReceiveChunk(byte[] chunk)
     {

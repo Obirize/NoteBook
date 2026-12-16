@@ -43,7 +43,7 @@ async function ensureLink() {
       let m = null; if (typeof data === 'string') try { m = JSON.parse(data); } catch { m = { t: 'unreadable' }; }
       // Files the PC asks for go out beside everything else, one request after another: a photo is already on its
       // way while the next one picked is still being encrypted.
-      if (m?.t === 'want-files') { if (link.owns(ws) && Array.isArray(m.ids)) upload(m.ids); return; }
+      if (m?.t === 'want-files') { if (link.owns(ws) && Array.isArray(m.ids)) upload(m.ids, m.have || {}); return; }
       // A file from the PC has a queue of its own: a long download must never keep a tap waiting (taps use run()).
       const queue = !m || m.t === 'file' || m.t === 'file-end' ? inFiles : run;
       queue(async () => { if (!link.owns(ws)) return; try { await (m ? handle(ws, m) : receive(null, data)); } catch (error) { link.drop('error'); link.retry(); throw error; } });
@@ -100,17 +100,27 @@ async function receiveNote(m) {
   if (S.current?.Id === n.Id) { S.current = n; if (!$('editor').hidden && document.activeElement !== $('title') && document.activeElement !== $('body')) await openNote(n); }
   render();
 }
-function upload(ids) { markSending(ids, true); uploads = uploads.then(() => transfer(ids)).catch(e => { console.error(e); report('upload stopped: ' + (e?.message || e)); }); }
-async function transfer(ids) {
-  uploading = true; awake(true);
+// A read that fails midway (a phone short of memory refuses one now and then) must not leave a large file standing:
+// the link is made anew, the PC says how much it has, and the file carries on. Five failures with no file finished in
+// between, and it waits for the next time the app is opened.
+let stumbles = 0;
+function upload(ids, have) {
+  markSending(ids, true);
+  uploads = uploads.then(() => transfer(ids, have)).catch(e => { console.error(e); report('upload stopped: ' + (e?.message || e)); if (++stumbles <= 5) { link.drop('upload'); link.retry(); } });
+}
+// `have` says how much of a file the PC already holds from a link that dropped: the file carries on from there.
+async function transfer(ids, have) {
+  uploading = true; awake(true); let failed = null;
   try {
     for (const aid of ids) {
       const b = await storedFile(aid);
       // A file this phone does not have either: saying so lets the PC stop showing it as on its way.
       if (!b) { send({ t: 'file-missing', id: aid }); markSending([aid], false); continue; }
-      send({ t: 'file', id: aid, size: b.size });
+      const before = failed, from = have[aid] > 0 && have[aid] < b.size ? have[aid] : 0;
+      if (from) report(`carrying on at ${Math.floor(from * 100 / b.size)}% of ${(b.size / 1048576).toFixed(0)} MB`);
+      send(from ? { t: 'file', id: aid, size: b.size, from } : { t: 'file', id: aid, size: b.size });
       let lastDrain = Date.now(), lastBuffered = Infinity, shown = -1;
-      for (let at = 0; at < b.size; at += 262144) {
+      for (let at = from; at < b.size; at += 262144) {
         const percent = Math.floor(at * 100 / b.size); if (percent !== shown && b.size > 20971520) markSending([aid], true, shown = percent);
         // A buffer that stops draining for 30 s means nobody is reading any more.
         while (isReady() && link.buffered() > 1048576) {
@@ -119,10 +129,16 @@ async function transfer(ids) {
           if (Date.now() - lastDrain > STALL_WAIT) { link.drop('stall'); link.retry(); return; }
           await new Promise(r => setTimeout(r, 30));
         }
-        if (!link.sendBinary(await b.slice(at, at + 262144).arrayBuffer())) return;
+        // Each piece is let go of the moment it is sent. Left to the browser, the pieces of a 1.5 GB video piled up to
+        // half a gigabyte of memory before they were collected, and iOS closes an app that grows like that.
+        let piece; try { piece = await b.slice(at, at + 262144).arrayBuffer(); } catch (e) { failed = e; break; }
+        const sent = link.sendBinary(piece); piece.transfer?.(0);
+        if (!sent) return;
       }
-      send({ t: 'file-end', id: aid }); markSending([aid], false);
+      if (failed !== before) { markSending([aid], false); continue; }   // the files behind it still go
+      send({ t: 'file-end', id: aid }); markSending([aid], false); stumbles = 0;
     }
+    if (failed) throw failed;
   } finally { uploading = false; awake(false); markSending(ids, false); }
 }
 // A file from the PC, frame by frame: every 4 MB is written to storage as it comes, and at the end each piece is

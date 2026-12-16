@@ -10,16 +10,20 @@ const urls = new Map(), failed = new Set();
 let line = Promise.resolve();               // one photo at a time
 
 // A photo (Blob or File) as a small JPEG, or null when this phone cannot draw it. Never waits longer than 15 s.
-export async function shrink(blob) {
+export const shrink = blob => redraw(blob, (w, h) => Math.min(1, SIDE / Math.min(w, h), SIDE * 4 / Math.max(w, h)), 0.8);   // the short side fills a tile; a panorama's long side is held to four
+// A photo as a JPEG File of the same size in pixels; null when it cannot be drawn that large.
+export async function toJpeg(file) { const b = await redraw(file, () => 1, 0.92); return b && new File([b], file.name.replace(/\.hei[cf]$/i, '') + '.jpg', { type: 'image/jpeg' }); }
+async function redraw(blob, scaleOf, quality) {
   const url = URL.createObjectURL(blob), img = new Image(), canvas = document.createElement('canvas');
   try {
     await new Promise((ok, no) => { img.onload = ok; img.onerror = no; setTimeout(no, 15000); img.src = url; });
     const w = img.naturalWidth, h = img.naturalHeight; if (!w || !h) return null;
-    // The short side fills a tile; a panorama's long side is held to four tiles.
-    const scale = Math.min(1, SIDE / Math.min(w, h), SIDE * 4 / Math.max(w, h));
+    const scale = scaleOf(w, h);
     canvas.width = Math.max(1, Math.round(w * scale)); canvas.height = Math.max(1, Math.round(h * scale));
-    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-    return await new Promise(ok => canvas.toBlob(ok, 'image/jpeg', 0.8));
+    const g = canvas.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, canvas.width, canvas.height); g.drawImage(img, 0, 0, canvas.width, canvas.height);
+    // A canvas larger than the phone allows stays empty without a word.
+    if (g.getImageData(canvas.width - 1, canvas.height - 1, 1, 1).data[3] !== 255) return null;
+    return await new Promise(ok => canvas.toBlob(ok, 'image/jpeg', quality));
   } catch { return null; }
   finally { img.onload = img.onerror = null; img.removeAttribute('src'); URL.revokeObjectURL(url); canvas.width = canvas.height = 0; }
 }

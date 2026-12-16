@@ -109,7 +109,8 @@ public sealed class AttachmentStore(string directory)
         using var input = new FileStream(PathFor(attachment), FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.SequentialScan);
         Decrypt(input, destination, attachment.Key, attachment.Id);
     }
-    // Removes files no note (including notes in Recently deleted) refers to any more, and half-written imports.
+    // Removes files no note (including notes in Recently deleted) refers to any more, and half-written imports. A file
+    // half-arrived from a phone (".bin.part") stays while its note is there: the phone carries on from it.
     public int Sweep(Notebook book)
     {
         if (!System.IO.Directory.Exists(Directory)) return 0;
@@ -119,6 +120,12 @@ public sealed class AttachmentStore(string directory)
         {
             if (referenced.Contains(Path.GetFileName(file))) continue;
             try { File.Delete(file); removed++; } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        foreach (string file in System.IO.Directory.GetFiles(Directory, "*.bin.part"))
+        {
+            string name = Path.GetFileName(file);
+            if (name.Length == 41 && referenced.Contains(name[..36])) continue;
+            try { File.Delete(file); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
         return removed;
     }

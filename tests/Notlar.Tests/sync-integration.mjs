@@ -77,4 +77,18 @@ for(const [rev,text] of edits){c.send({t:'note',id:desktop.Id,rev,blob:b64(await
   while(true){const m=await c.next();if(m.t==='flush')break;if(m.t==='note'){const n=await open(keys,m.id,m.rev,un64(m.blob));if(n.Id!==desktop.Id&&n.Text.startsWith('p'))cascade++;if(n.Id===desktop.Id)last=n;}}}
 assert.equal(cascade,0,'no conflict copies while one phone edits the latest version');
 assert.equal(last.Text,'phone after a stale counter');assert(last.Revision>21,'the PC keeps counting up');
+// A large file whose link drops halfway: the PC keeps what arrived, says how much that is when it asks again, and
+// the phone carries on from there. The finished file is the same, byte for byte.
+const long=await encryptFile(new File([clipBytes.slice(0,700000)],'resume.mp4',{type:'video/mp4'}));
+const resumed={...phone,Id:id(),Title:'Resume',Archived:false,Attachments:[long.meta]};
+const r1=await client(keys);r1.send({t:'note',id:resumed.Id,rev:1,blob:b64(await seal(keys,resumed))});r1.send({t:'flush'});
+for(let m;(m=await r1.next()).t!=='want-files';){}
+r1.send({t:'file',id:long.meta.Id,size:long.blob.size});r1.ws.send(await long.blob.slice(0,262144).arrayBuffer());
+r1.send({t:'ping',id:1});while((await r1.next()).t!=='pong'){}r1.ws.close();
+const r2=await client(keys);r2.send({t:'manifest',notes:[],purged:[],files:[long.meta.Id]});r2.send({t:'done'});
+let asked2;while(!asked2){const m=await r2.next();if(m.t==="want-files"&&m.ids.includes(long.meta.Id))asked2=m;}
+assert.equal(asked2.have[long.meta.Id],262144,'the PC says how much of the file it already holds');
+r2.send({t:'file',id:long.meta.Id,size:long.blob.size,from:262144});
+for(let at=262144;at<long.blob.size;at+=262144)r2.ws.send(await long.blob.slice(at,at+262144).arrayBuffer());r2.send({t:'file-end',id:long.meta.Id});
+for(let m;(m=await r2.next()).t!=='file-ok';){}r2.ws.close();
 assert(found);c.ws.close();console.log('PASS checklist markers match the PC, pairing code exchange (wrong code refused, one-time use), fast typing without self-conflict, HTTPS resources, wrong-key rejection, mutual HMAC, C#/WebCrypto notes and attachments both ways, offline conflict preservation');
